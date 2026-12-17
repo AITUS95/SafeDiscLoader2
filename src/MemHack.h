@@ -98,9 +98,15 @@ void CreateConsole()
 	AllocConsole();
 
 	FILE* fDummy;
+#ifdef _MSC_VER
 	freopen_s(&fDummy, "CONIN$", "r", stdin);
 	freopen_s(&fDummy, "CONOUT$", "w", stderr);
 	freopen_s(&fDummy, "CONOUT$", "w", stdout);
+#else	// MinGW/XP: XP's msvcrt.dll has no freopen_s
+	fDummy = freopen("CONIN$", "r", stdin);
+	fDummy = freopen("CONOUT$", "w", stderr);
+	fDummy = freopen("CONOUT$", "w", stdout);
+#endif
 }
 
 void ClearConsole()

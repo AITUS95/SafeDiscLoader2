@@ -1,7 +1,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include <Windows.h>
 #include <conio.h>
-#include <iostream>
+// #include <iostream>  (unused; pulls Vista-only condvars from libgcc)
 #include "../src/Config.h"
 #include "../src/Utils.h"
 

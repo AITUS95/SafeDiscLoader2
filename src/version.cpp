@@ -114,7 +114,7 @@ WinExec_typedef WinExec_Orig;
 
 HMODULE version_dll;
 
-#define WRAPPER_FUNC(name) o##name = GetProcAddress(version_dll, ###name)
+#define WRAPPER_FUNC(name) o##name = GetProcAddress(version_dll, #name)
 
 #ifdef _M_AMD64
 #pragma warning (disable: 4081)
@@ -130,7 +130,7 @@ HMODULE version_dll;
 #else
 #define WRAPPER_GENFUNC(name) \
 	FARPROC o##name; \
-	__declspec(naked) void _##name() \
+	extern "C" __declspec(naked) void _##name() \
 	{ \
 		__asm jmp[o##name] \
 	}
@@ -157,7 +157,11 @@ WRAPPER_GENFUNC(VerQueryValueW);
 void load_version() {
 	char systemPath[MAX_PATH];
 	GetSystemDirectoryA(systemPath, MAX_PATH);
+#ifdef _MSC_VER
 	strcat_s(systemPath, "\\version.dll");
+#else	// MinGW/XP: XP's msvcrt.dll has no strcat_s
+	strcat(systemPath, "\\version.dll");
+#endif
 	version_dll = LoadLibraryA(systemPath);	
 
 	if (!version_dll) return;
@@ -523,16 +527,19 @@ DWORD FirstCopy = 0, SecondCopy = 0, ThirdCopy = 0;
 int amountToCopy = 0;
 BYTE* ThirdKey = new BYTE[1024];
 
+void WINAPI HookCDCheck();
+static void HookCDCheck_Body()
+{
+	log("HookCDCheck Called! %08X\n", (DWORD)HookCDCheck);
+	memcpy((void*)FirstCopy, ThirdKey, amountToCopy);
+}
+
 void __declspec(naked) WINAPI HookCDCheck()
 {
 	__asm
 	{
-		pushad
-	}
-	log("HookCDCheck Called! %08X\n", (DWORD)HookCDCheck);
-	memcpy((void*)FirstCopy, ThirdKey, amountToCopy);
-	__asm
-	{
+		pushad;
+		call HookCDCheck_Body;
 		popad;
 		mov eax, 0x01020050;	// Should always be this value? 
 		ret;
@@ -1070,21 +1077,21 @@ DWORD WINAPI Load(LPVOID lpParam)
 		return 0;
 	}
 
-	if ((status = MH_CreateHookApi(L"kernel32", "CreateProcessA", &CreateProcessA_Hook, reinterpret_cast<LPVOID*>(&CreateProcessA_Orig))) != MH_OK)
+	if ((status = MH_CreateHookApi(L"kernel32", "CreateProcessA", (LPVOID)&CreateProcessA_Hook, reinterpret_cast<LPVOID*>(&CreateProcessA_Orig))) != MH_OK)
 	{
 		log("Unable to hook CreateProcessA: %d\n", status);
 		GetKey(true);
 		return 0;
 	}
 
-	if (MH_CreateHookApi(L"kernel32", "CreateProcessW", &CreateProcessW_Hook, reinterpret_cast<LPVOID*>(&CreateProcessW_Orig)) != MH_OK)
+	if (MH_CreateHookApi(L"kernel32", "CreateProcessW", (LPVOID)&CreateProcessW_Hook, reinterpret_cast<LPVOID*>(&CreateProcessW_Orig)) != MH_OK)
 	{
 		log("Unable to hook CreateProcessW\n");
 		GetKey(true);
 		return 0;
 	}
 	
-	if (MH_CreateHookApi(L"ntdll", "NtDeviceIoControlFile", &NtDeviceIoControlFile_Hook, reinterpret_cast<LPVOID*>(&NtDeviceIoControlFile_Orig)) != MH_OK)
+	if (MH_CreateHookApi(L"ntdll", "NtDeviceIoControlFile", (LPVOID)&NtDeviceIoControlFile_Hook, reinterpret_cast<LPVOID*>(&NtDeviceIoControlFile_Orig)) != MH_OK)
 	{
 		log("Unable to hook NtDeviceIoControlFile\n");
 		GetKey(true);
@@ -1099,14 +1106,14 @@ DWORD WINAPI Load(LPVOID lpParam)
 	if (hKernelBase)
 		pCreateFileA_KBase = GetProcAddress(hKernelBase, "CreateFileA");
 
-	if (pCreateFileA_K32 != pCreateFileA_KBase) 
+	if (pCreateFileA_KBase && pCreateFileA_K32 != pCreateFileA_KBase)	// XP/Vista: no kernelbase.dll
 	{
-		if (MH_CreateHook(pCreateFileA_K32, CreateFileA_Hook, (LPVOID*)&CreateFileA_Orig) != MH_OK)
+		if (MH_CreateHook((LPVOID)pCreateFileA_K32, (LPVOID)CreateFileA_Hook, (LPVOID*)&CreateFileA_Orig) != MH_OK)
 		{
 			log("Unable to hook CreateFileA from kernel32.dll\n");
 			return 0;
 		}
-		if (MH_CreateHook(pCreateFileA_KBase, CreateFileA_Hook_KBase, (LPVOID*)&CreateFileA_Orig_KBase) != MH_OK)
+		if (MH_CreateHook((LPVOID)pCreateFileA_KBase, (LPVOID)CreateFileA_Hook_KBase, (LPVOID*)&CreateFileA_Orig_KBase) != MH_OK)
 		{
 			log("Unable to hook CreateFileA from kernelbase.dll\n");
 			return 0;
@@ -1114,14 +1121,14 @@ DWORD WINAPI Load(LPVOID lpParam)
 	}
 	else 
 	{
-		if (MH_CreateHook(pCreateFileA_K32, CreateFileA_Hook, (LPVOID*)&CreateFileA_Orig) != MH_OK)
+		if (MH_CreateHook((LPVOID)pCreateFileA_K32, (LPVOID)CreateFileA_Hook, (LPVOID*)&CreateFileA_Orig) != MH_OK)
 		{
 			log("Unable to hook CreateFileA from kernel32.dll\n");
 			return 0;
 		}
 	}
 	
-	if (MH_CreateHookApi(L"kernel32", "CreateFileW", &CreateFileW_Hook, reinterpret_cast<LPVOID*>(&CreateFileW_Orig)) != MH_OK)
+	if (MH_CreateHookApi(L"kernel32", "CreateFileW", (LPVOID)&CreateFileW_Hook, reinterpret_cast<LPVOID*>(&CreateFileW_Orig)) != MH_OK)
 	{
 		log("Unable to hook CreateFileW\n");
 		return 0;
@@ -1139,7 +1146,7 @@ DWORD WINAPI Load(LPVOID lpParam)
 	if (config.GetBool("HookLoadLibrary", true))
 	{
 		log("Hooking LoadLibraryA with %08X\n", (DWORD)LoadLibrayHook);
-		if (MH_CreateHookApi(L"kernel32", "LoadLibraryA", LoadLibrayHook, reinterpret_cast<LPVOID*>(&LoadLibraryA_Orig)) != MH_OK)
+		if (MH_CreateHookApi(L"kernel32", "LoadLibraryA", (LPVOID)LoadLibrayHook, reinterpret_cast<LPVOID*>(&LoadLibraryA_Orig)) != MH_OK)
 		{
 			log("Unable to hook LoadLibraryA\n");
 			return false;
@@ -1151,13 +1158,13 @@ DWORD WINAPI Load(LPVOID lpParam)
 	if (config.GetBool("ejectDebugger"))
 	{
 		logc(FOREGROUND_CYAN, "Ejecting Debugger Option Selected!\n");
-		if (MH_CreateHookApi(L"kernel32", "DebugActiveProcess", &DebugActiveProcess_Hook, reinterpret_cast<LPVOID*>(&DebugActiveProcess_Orig)) != MH_OK)
+		if (MH_CreateHookApi(L"kernel32", "DebugActiveProcess", (LPVOID)&DebugActiveProcess_Hook, reinterpret_cast<LPVOID*>(&DebugActiveProcess_Orig)) != MH_OK)
 		{
 			log("Unable to hook DebugActiveProcess\n");
 			return false;
 		}
 
-		if (MH_CreateHookApi(L"kernel32", "WaitForDebugEvent", &WaitForDebugEvent_Hook, reinterpret_cast<LPVOID*>(&WaitForDebugEvent_Orig)) != MH_OK)
+		if (MH_CreateHookApi(L"kernel32", "WaitForDebugEvent", (LPVOID)&WaitForDebugEvent_Hook, reinterpret_cast<LPVOID*>(&WaitForDebugEvent_Orig)) != MH_OK)
 		{
 			log("Unable to hook WaitForDebugEvent\n");
 			return false;
@@ -1166,44 +1173,44 @@ DWORD WINAPI Load(LPVOID lpParam)
 
 	if (config.GetBool("hookMemoryReadWrites"))
 	{
-		if (MH_CreateHookApi(L"kernel32", "ReadProcessMemory", &ReadProcessMemory_Hook, reinterpret_cast<LPVOID*>(&ReadProcessMemory_Orig)) != MH_OK)
+		if (MH_CreateHookApi(L"kernel32", "ReadProcessMemory", (LPVOID)&ReadProcessMemory_Hook, reinterpret_cast<LPVOID*>(&ReadProcessMemory_Orig)) != MH_OK)
 		{
 			log("Unable to hook ReadProcessMemory\n");
 			return false;
 		}
 
-		if (MH_CreateHookApi(L"kernel32", "WriteProcessMemory", &WriteProcessMemory_Hook, reinterpret_cast<LPVOID*>(&WriteProcessMemory_Orig)) != MH_OK)
+		if (MH_CreateHookApi(L"kernel32", "WriteProcessMemory", (LPVOID)&WriteProcessMemory_Hook, reinterpret_cast<LPVOID*>(&WriteProcessMemory_Orig)) != MH_OK)
 		{
 			log("Unable to hook WriteProcessMemory\n");
 			return false;
 		}
 	}
 
-	if (MH_CreateHookApi(L"kernel32", "FreeLibrary", &FreeLibrary_Hook, reinterpret_cast<LPVOID*>(&FreeLibrary_Orig)) != MH_OK)
+	if (MH_CreateHookApi(L"kernel32", "FreeLibrary", (LPVOID)&FreeLibrary_Hook, reinterpret_cast<LPVOID*>(&FreeLibrary_Orig)) != MH_OK)
 	{
 		log("Unable to hook FreeLibrary\n");
 		return false;
 	}
 	
-	if (MH_CreateHookApi(L"kernel32", "GetLogicalDrives", &GetLogicalDrives_Hook, reinterpret_cast<LPVOID*>(&GetLogicalDrives_Orig)) != MH_OK)
+	if (MH_CreateHookApi(L"kernel32", "GetLogicalDrives", (LPVOID)&GetLogicalDrives_Hook, reinterpret_cast<LPVOID*>(&GetLogicalDrives_Orig)) != MH_OK)
 	{
 		log("Unable to hook GetLogicalDrives\n");
 		return false;
 	}
 
-	if (MH_CreateHookApi(L"kernel32", "GetDriveTypeA", &GetDriveTypeA_Hook, reinterpret_cast<LPVOID*>(&GetDriveTypeA_Orig)) != MH_OK)
+	if (MH_CreateHookApi(L"kernel32", "GetDriveTypeA", (LPVOID)&GetDriveTypeA_Hook, reinterpret_cast<LPVOID*>(&GetDriveTypeA_Orig)) != MH_OK)
 	{
 		log("Unable to hook GetDriveTypeA\n");
 		return false;
 	}
 
-	if (MH_CreateHookApi(L"kernel32", "GetVolumeInformationA", &GetVolumeInformationA_Hook, reinterpret_cast<LPVOID*>(&GetVolumeInformationA_Orig)) != MH_OK)
+	if (MH_CreateHookApi(L"kernel32", "GetVolumeInformationA", (LPVOID)&GetVolumeInformationA_Hook, reinterpret_cast<LPVOID*>(&GetVolumeInformationA_Orig)) != MH_OK)
 	{
 		log("Unable to hook GetVolumeInformationA\n");
 		return false;
 	}
 
-	if (MH_CreateHookApi(L"kernel32", "FindFirstFileA", &FindFirstFileA_Hook, reinterpret_cast<LPVOID*>(&FindFirstFileA_Orig)) != MH_OK)
+	if (MH_CreateHookApi(L"kernel32", "FindFirstFileA", (LPVOID)&FindFirstFileA_Hook, reinterpret_cast<LPVOID*>(&FindFirstFileA_Orig)) != MH_OK)
 	{
 		log("Unable to hook FindFirstFileA\n");
 		return false;
@@ -1211,19 +1218,19 @@ DWORD WINAPI Load(LPVOID lpParam)
 
 /*
 	// Can be useful for installers that freeze - but will leave it disabled for now. Needs more testing.
-	if (MH_CreateHookApi(L"user32", "SendMessageA", &SendMessageA_Hook, reinterpret_cast<LPVOID*>(&SendMessageA_Orig)) != MH_OK)
+	if (MH_CreateHookApi(L"user32", "SendMessageA", (LPVOID)&SendMessageA_Hook, reinterpret_cast<LPVOID*>(&SendMessageA_Orig)) != MH_OK)
 	{
 		log("Unable to hook SendMessageA\n");
 		return false;
 	}
 
-	if (MH_CreateHookApi(L"user32", "GetMessageA", &GetMessageA_Hook, reinterpret_cast<LPVOID*>(&GetMessageA_Orig)) != MH_OK)
+	if (MH_CreateHookApi(L"user32", "GetMessageA", (LPVOID)&GetMessageA_Hook, reinterpret_cast<LPVOID*>(&GetMessageA_Orig)) != MH_OK)
 	{
 		log("Unable to hook GetMessageA\n");
 		return false;
 	}
 	
-	if (MH_CreateHookApi(L"kernel32", "WinExec", &WinExec_Hook, reinterpret_cast<LPVOID*>(&WinExec_Orig)) != MH_OK)
+	if (MH_CreateHookApi(L"kernel32", "WinExec", (LPVOID)&WinExec_Hook, reinterpret_cast<LPVOID*>(&WinExec_Orig)) != MH_OK)
 	{
 		log("Unable to hook WinExec\n");
 		return false;
